@@ -136,11 +136,20 @@
   }
 
   /* One place for mouse, pen and touch: hover, tap, drag, two-finger zoom and wheel.
-     handlers.down may return 'pan' to drag the view instead of the paper. */
+     handlers.down may return 'pan' to drag the view instead of the paper.
+
+     While something is being dragged, handlers.alt(press, direction) means "show me the next
+     choice": a right click, a turn of the wheel, or a second finger put down. Touch can also
+     press and hold without moving (handlers.hold). */
+  const HOLD_MS = 450;
   function gestures(canvas, camera, handlers) {
     const pointers = new Map();
     let press = null;
     let pinch = null;
+    let spare = null; /* a second finger that is choosing, not pinching */
+    let turn = 0;
+    let turnAt = 0;
+    const dragging = () => Boolean(press && press.moved && press.data && press.data !== 'pan' && handlers.alt);
     const at = e => {
       const box = canvas.getBoundingClientRect();
       return [e.clientX - box.left, e.clientY - box.top];
@@ -149,13 +158,40 @@
       const [a, b] = [...pointers.values()];
       return { span: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] };
     };
+    const stopHold = () => {
+      if (press && press.timer) clearTimeout(press.timer);
+      if (press) press.timer = 0;
+    };
     const cancel = () => {
+      stopHold();
       if (press && handlers.cancel) handlers.cancel(press);
       press = null;
     };
 
+    /* the second finger can come down anywhere on the screen, not only on the paper */
+    document.addEventListener('pointerdown', e => {
+      if (e.pointerType !== 'touch' || e.target === canvas || !press || pinch || !dragging()) return;
+      spare = e.pointerId;
+      handlers.alt(press, 1);
+    }, true);
+
     canvas.addEventListener('pointerdown', e => {
-      if (e.pointerType === 'mouse' && e.button === 2) return;
+      /* a right click while the left button holds the paper asks for the next choice; on its own it
+         only does something on screens that ask for it (handlers.rightDrag) */
+      if (e.pointerType === 'mouse' && e.button === 2) {
+        if (press) {
+          if (handlers.alt) handlers.alt(press, 1);
+          return;
+        }
+        if (!handlers.rightDrag) return;
+      }
+      /* a second finger put down while a fold is being dragged asks for the next choice, it does not pinch */
+      if (e.pointerType === 'touch' && press && dragging() && !pinch) {
+        spare = e.pointerId;
+        pointers.set(e.pointerId, at(e));
+        handlers.alt(press, 1);
+        return;
+      }
       try { canvas.setPointerCapture(e.pointerId); } catch (error) { /* the pointer may already be gone */ }
       pointers.set(e.pointerId, at(e));
       if (camera) camera.stop();
@@ -167,8 +203,15 @@
       }
       if (pointers.size > 2) return;
       const p = at(e);
-      press = { id: e.pointerId, start: p, last: p, moved: false, slop: e.pointerType === 'mouse' ? 5 : 10, coarse: e.pointerType === 'touch' };
+      press = { id: e.pointerId, start: p, last: p, moved: false, slop: e.pointerType === 'mouse' ? 5 : 10, coarse: e.pointerType === 'touch', button: e.button, buttons: e.buttons };
       press.data = e.button === 1 ? 'pan' : handlers.down(p, press);
+      if (press.coarse && handlers.hold && press.data && press.data !== 'pan') {
+        const mine = press;
+        press.timer = setTimeout(() => {
+          mine.timer = 0;
+          if (press === mine && !mine.moved) handlers.hold(mine);
+        }, HOLD_MS);
+      }
     });
 
     canvas.addEventListener('pointermove', e => {
@@ -192,7 +235,16 @@
         return;
       }
       if (press.id !== e.pointerId) return;
-      if (!press.moved && Math.hypot(p[0] - press.start[0], p[1] - press.start[1]) > press.slop) press.moved = true;
+      /* a second mouse button pressed while the first is held does not make a pointerdown: it arrives
+         as a move with that button newly down. That right click asks for the next choice. */
+      if (e.pointerType === 'mouse' && handlers.alt && press.button !== 2 && (e.buttons & 2) && !(press.buttons & 2) && dragging()) {
+        handlers.alt(press, 1);
+      }
+      press.buttons = e.buttons;
+      if (!press.moved && Math.hypot(p[0] - press.start[0], p[1] - press.start[1]) > press.slop) {
+        press.moved = true;
+        stopHold();
+      }
       if (!press.moved) return;
       if (press.data === 'pan' && camera) camera.pan(p[0] - press.last[0], p[1] - press.last[1]);
       else handlers.drag(p, press);
@@ -201,11 +253,13 @@
 
     const release = e => {
       pointers.delete(e.pointerId);
+      if (spare === e.pointerId) spare = null;
       if (pointers.size < 2) pinch = null;
     };
     canvas.addEventListener('pointerup', e => {
       release(e);
       if (!press || press.id !== e.pointerId) return;
+      stopHold();
       const done = press;
       press = null;
       if (!done.moved) {
@@ -219,6 +273,18 @@
     canvas.addEventListener('pointerleave', () => { if (!press && handlers.leave) handlers.leave(); });
     canvas.addEventListener('wheel', e => {
       e.preventDefault();
+      /* while a fold is being dragged the wheel picks between choices instead of zooming */
+      if (dragging()) {
+        const now = performance.now();
+        if (now - turnAt > 250) turn = 0;
+        turnAt = now;
+        turn += e.deltaY * (e.deltaMode ? 20 : 1);
+        if (Math.abs(turn) >= 40) {
+          handlers.alt(press, turn > 0 ? 1 : -1);
+          turn = 0;
+        }
+        return;
+      }
       const factor = Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0015));
       if (camera) camera.zoomAt(factor, ...at(e));
       else if (handlers.pinch) handlers.pinch(factor);

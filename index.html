@@ -85,7 +85,7 @@
     <!-- Free fold: flat-fold the real layers -->
     <section class="view" id="view-fold" aria-label="Fold" hidden>
       <div class="stage">
-        <canvas id="table" tabindex="0" role="application" aria-label="Folding table. Arrow keys move the cursor, Space picks up and drops the paper, Escape cancels."></canvas>
+        <canvas id="table" tabindex="0" role="application" aria-label="Folding table. Arrow keys move the cursor, Space picks up and drops the paper, L chooses between layers, Escape cancels."></canvas>
         <div class="stage-title" id="fold-title"></div>
         <div class="overlay top-right" data-zoom="table">
           <button class="chip square" data-step="out" aria-label="Zoom out"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
@@ -94,32 +94,24 @@
         </div>
       </div>
       <div class="panel">
-        <div class="panel-head">
-          <div class="segmented" id="fold-mode" role="group" aria-label="Fold direction">
-            <button data-mode="v" aria-pressed="true" title="Fold towards you (V)">Valley</button>
-            <button data-mode="m" aria-pressed="false" title="Fold behind (M)">Mountain</button>
-          </div>
-          <div class="segmented" id="fold-who" role="group" aria-label="Which layers">
-            <button data-who="all" aria-pressed="true" title="Fold the whole stack (L)">All layers</button>
-            <button data-who="flap" aria-pressed="false" title="Fold just the flap you grab (L)">One flap</button>
-          </div>
-        </div>
         <div class="panel-body">
           <div id="model-guide" hidden></div>
-          <h2 class="first">Fold along with a guide</h2>
-          <ul class="list" id="fold-models"></ul>
+          <p class="say soft first" id="fold-hint"></p>
           <div class="fold-actions">
-            <button class="button" id="turn-over">Turn over</button>
-            <button class="button" id="rotate">Rotate 45°</button>
-            <button class="button" id="unfold">Unfold</button>
-            <button class="button" id="new-sheet">New sheet</button>
-            <button class="button" id="see-3d">See it in 3D</button>
+            <button class="button" id="turn-over" title="Turn the paper over (T)">Turn over</button>
+            <button class="button" id="rotate" title="Rotate a little (R)">Rotate</button>
+            <button class="button" id="unfold" title="Open the paper flat, keeping the creases (U)">Unfold</button>
+            <button class="button" id="new-sheet" title="Start again on a fresh sheet">New sheet</button>
           </div>
-          <p class="say soft" id="fold-hint" style="margin-top:10px"></p>
+          <div id="fold-start">
+            <h2>Fold along with a guide</h2>
+            <ul class="list" id="fold-models"></ul>
           <details class="paper-choice" id="paper-choice">
             <summary><span>Paper shape</span><b id="paper-now">Square</b></summary>
             <div id="fold-paper"></div>
           </details>
+          </div>
+          <div id="fold-pattern">
           <h2>Crease pattern</h2>
           <div class="pattern">
             <svg id="crease-map" viewBox="-0.02 -0.02 1.04 1.04" role="img" aria-label="Crease pattern on the unfolded sheet"></svg>
@@ -129,6 +121,7 @@
               <span><svg viewBox="0 0 38 8" aria-hidden="true"><path d="M2 4h34" style="stroke:var(--valley)" stroke-width="1.4" stroke-dasharray="6 4" opacity=".5"/></svg>Faint: opened out</span>
               <button class="button" id="export-pattern">Download pattern</button>
             </div>
+          </div>
           </div>
           <h2>Paper colour</h2>
           <div class="swatches" id="swatches" role="group" aria-label="Paper colour"></div>
@@ -188,7 +181,7 @@
     <h3>Paper</h3>
     <p>The unit square is the default. The Paper tab on Geometry, and Paper shape on Fold, offer rectangles, triangles and regular polygons, or you can type the corners of any convex shape with up to eight. Changing the paper starts a blank sheet; your earlier work can be brought back.</p>
     <h3>Fold</h3>
-    <p>Drag any part of the paper to where you want it, even beyond its own edge or off to the side. The crease falls halfway between. Valley folds come towards you; mountain folds go behind. “One flap” moves only the layer under your finger, plus whatever is attached to it.</p>
+    <p>Drag any part of the paper to where you want it, even beyond its own edge or off to the side. The crease falls halfway between, and a crease already on the paper holds your drop to it, so a fold can be repeated exactly. There are no modes to set: you fold what you grab. A corner or edge shared by several layers lifts them all; a flap lying over the paper lifts the flap. A label by your finger says what letting go will do. To choose differently while still dragging, press Space, turn the wheel or right-click (on a touch screen, tap a second finger); it steps through the other layers and the other direction. A right-button drag starts with a mountain fold.</p>
     <h3>Keys on the geometry sheet</h3>
     <dl>
       <dt>Arrows</dt><dd>Move the cursor one grid square. Add Shift for fine steps.</dd>
@@ -204,7 +197,8 @@
       <dt>[ and ]</dt><dd>Jump between corners and edge midpoints</dd>
       <dt>Space or Enter</dt><dd>Pick up the paper, then drop it to fold</dd>
       <dt>Escape</dt><dd>Put it back</dd>
-      <dt>V, M, L</dt><dd>Valley, mountain, switch layers</dd>
+      <dt>V, M</dt><dd>Valley or mountain for the next fold</dd>
+      <dt>L</dt><dd>While holding the paper: the next choice of layers or direction (Shift for the one before)</dd>
       <dt>T, R, U</dt><dd>Turn over, rotate, unfold</dd>
     </dl>
     <h3>Everywhere</h3>

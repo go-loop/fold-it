@@ -10,7 +10,7 @@
   const SHADOW = '#04161a';
 
   const s = {
-    ops: [], states: [P.fresh()], index: 0, mode: 'v', who: 'all', kami: 'sakura',
+    ops: [], states: [P.fresh()], index: 0, prefer: 'v' /* the direction the next grab starts with */, kami: 'sakura',
     model: null, backup: null,
     drag: null, held: null, anims: [], hover: null,
     cursor: [0.5, 0.5], showCursor: false, jump: -1, hinted: false,
@@ -44,7 +44,7 @@
   }
 
   /* ---------- history ---------- */
-  const transition = (before, after, op) => ({ before, after, op, plan: op.t === 'f' ? P.planFold(before, op.g, op.c, op.m, op.w) : null });
+  const transition = (before, after, op) => ({ before, after, op, plan: op.t === 'f' ? P.planFold(before, op.g, op.c, op.m, op.w, op.d || 1) : null });
 
   /* Animations queue up. One already in flight is hurried along rather than cut off. */
   function enqueue(change, { reverse = false, slow = false } = {}) {
@@ -72,19 +72,26 @@
     s.drag = null;
     s.hover = null;
     s.jump = -1;
-    matchModelControls();
+    s.prefer = 'v';
     render();
     SF.app.changed();
     if (!camera.manual) camera.fit(delay);
     camera.redraw();
   }
 
+  /* What a fold does, whatever way it was asked for: the direction and which layers travel. Two folds
+     that give the same outcome are the same fold (a "whole stack" of one layer is just that layer). */
+  function outcome(state, op) {
+    const plan = P.planFold(state, op.g, op.c, op.m, op.w, op.d || 1);
+    return plan.ok ? op.m + ':' + plan.moved.join(',') : null;
+  }
+
   /* Makes an operation, or follows the next one if it is already in the history. */
   function commit(op, { animate = true, slow = false } = {}) {
     const before = current();
     const guide = nextModelOp();
-    if (guide && op.t === 'f' && guide.t === 'f' && op.m === guide.m && op.w === guide.w &&
-        G.distance(op.g, guide.g) < 0.05 && G.distance(op.c, guide.c) < 0.05) op = guide;
+    if (guide && op.t === 'f' && guide.t === 'f' && op.m === guide.m && G.distance(op.g, guide.g) < 0.05 &&
+        G.distance(op.c, guide.c) < 0.05 && outcome(before, op) === outcome(before, guide)) op = guide;
     if (!sameOp(s.ops[s.index], op)) {
       const next = P.applyOp(before, op);
       if (!next) return false;
@@ -131,15 +138,69 @@
     else if (why === 'full') U.toast('The paper is too thick to fold again there.');
   };
 
-  const operation = (grab, target) => ({ t: 'f', g: grab.slice(), c: target.slice(), m: s.mode, w: s.who });
+  /* The operation a drag or a held piece of paper will make, from the choice showing now. */
+  const operation = d => {
+    const o = d.option;
+    return { t: 'f', g: d.grab.slice(), c: d.target.slice(), m: o.m, w: o.w, ...(o.d ? { d: o.d } : {}) };
+  };
+
+  /* ---------- choosing between the ways a drag can fold ---------- */
+  const sel = o => (o.w === 'all' ? o.m + '*' : o.m + o.here);
+
+  /* Which option is showing. The guide of a model wins; then whatever has been cycled to
+     (matched by direction and layer count, which survive as the target moves); then the
+     likeliest option in the direction the grab started in. */
+  function choose(d) {
+    const list = d.options;
+    if (!list.length) return null;
+    const guide = nextModelOp();
+    if (guide && guide.t === 'f' && G.distance(d.grab, guide.g) < 0.05 && G.distance(d.target, guide.c) < 0.05) {
+      const g = P.planFold(current(), guide.g, guide.c, guide.m, guide.w, guide.d || 1);
+      const hit = g.ok && list.find(o => o.key === guide.m + ':' + g.moved.join(','));
+      if (hit) return hit;
+    }
+    if (d.want) {
+      const exact = list.find(o => sel(o) === d.want);
+      if (exact) return exact;
+      const mode = list.filter(o => o.m === d.want[0]);
+      if (mode.length) return mode[0];
+    }
+    return list.find(o => o.m === d.prefer) || list[0];
+  }
+
+  /* Works out what a drag or a held piece of paper would do, now. */
+  function refresh(d) {
+    d.options = P.foldOptions(current(), d.grab, d.target);
+    d.option = choose(d);
+    d.plan = d.option ? d.option.plan : null;
+    d.why = d.option ? null : P.planFold(current(), d.grab, d.target, 'v', 'all').why;
+  }
+
+  /* The next choice (or the one before), wrapping round. */
+  function cycle(d, direction = 1) {
+    if (!d || d.options.length < 2) return false;
+    const i = d.options.indexOf(d.option);
+    d.option = d.options[(i + direction + d.options.length) % d.options.length];
+    d.want = sel(d.option);
+    d.plan = d.option.plan;
+    return true;
+  }
+  const altKey = () => (s.drag && s.drag.coarse ? 'tap a second finger' : 'Space, scroll or right-click');
 
   /* ---------- pointer ---------- */
+  /* Where the grabbed point will land: on the next step of a guide, on an existing crease (so a
+     re-fold is exact and leaves no sliver), or on a corner, midpoint or edge; else where the pointer is. */
   function destination(w, grab, coarse) {
     const unit = 1 / camera.s;
     const guide = nextModelOp();
-    if (guide && guide.t === 'f' && G.distance(w, guide.c) < 18 * unit) return guide.c.slice();
+    if (guide && guide.t === 'f' && G.distance(w, guide.c) < 18 * unit) return { p: guide.c.slice(), kind: 'guide' };
+    const found = [];
     const hit = P.snap(current(), w, (coarse ? 15 : 11) * unit, (coarse ? 9 : 6) * unit);
-    return G.distance(hit.p, grab) < P.MIN_DRAG ? w : hit.p;
+    if (hit.kind && G.distance(hit.p, grab) >= P.MIN_DRAG) found.push({ p: hit.p, kind: hit.kind, miss: G.distance(hit.p, w) });
+    const crease = P.creaseTarget(current(), grab, w, (coarse ? 16 : 12) * unit);
+    if (crease && G.distance(crease.c, grab) >= P.MIN_DRAG) found.push({ p: crease.c, kind: 'crease', miss: crease.miss - 1e-9 });
+    found.sort((x, y) => x.miss - y.miss);
+    return found[0] || { p: w, kind: null };
   }
 
   function grabAt(p, coarse) {
@@ -153,19 +214,23 @@
   }
 
   const handlers = {
+    rightDrag: true, /* a right-button drag starts with a mountain fold */
     down(p, press) {
       s.showCursor = false;
       s.held = null;
       s.sweep = 0;
       const grab = grabAt(p, press.coarse);
-      return grab ? { grab, target: null, plan: null, why: null } : 'pan';
+      return grab
+        ? { grab, target: null, plan: null, why: null, options: [], option: null, want: null, snap: null, coarse: press.coarse, prefer: press.button === 2 ? 'm' : s.prefer }
+        : 'pan';
     },
     drag(p, press) {
       const d = press.data;
-      d.target = destination(camera.world(...p), d.grab, press.coarse);
-      const plan = P.planFold(current(), d.grab, d.target, s.mode, s.who);
-      d.plan = plan.ok ? plan : null;
-      d.why = plan.ok ? null : plan.why;
+      const dest = destination(camera.world(...p), d.grab, press.coarse);
+      d.target = dest.p;
+      d.snap = dest.kind;
+      d.peek = null;
+      refresh(d);
       s.drag = d;
       s.hover = null;
       renderTitle();
@@ -175,7 +240,7 @@
       const d = press.data;
       s.drag = null;
       /* the paper is already shown folded, so there is nothing left to animate */
-      if (d.plan) commit(operation(d.grab, d.target), { animate: false });
+      if (d.plan) commit(operation(d), { animate: false });
       else {
         explain(d.why);
         renderTitle();
@@ -184,12 +249,44 @@
     },
     cancel(press) {
       const d = press.data;
-      if (s.drag && d.plan) enqueue(transition(current(), d.plan.next, operation(d.grab, d.target)), { reverse: true });
+      if (s.drag && d.plan) enqueue(transition(current(), d.plan.next, operation(d)), { reverse: true });
       s.drag = null;
       renderTitle();
       camera.redraw();
     },
+    /* the next choice: a right click, the wheel, or a second finger while dragging */
+    alt(press, direction) {
+      const d = press.data;
+      if (!d || d === 'pan' || !cycle(d, direction)) return;
+      U.announce(d.option.label);
+      renderTitle();
+      camera.redraw();
+    },
+    /* press and hold on a touch screen, before moving: look at the stack under the finger */
+    hold(press) {
+      const d = press.data;
+      if (!d || d === 'pan') return;
+      const probe = P.extent(current());
+      const toward = [(probe.x0 + probe.x1) / 2, (probe.y0 + probe.y1) / 2];
+      const run = G.distance(d.grab, toward) > 0.1 ? toward : [d.grab[0] + 0.3, d.grab[1]];
+      const w = [d.grab[0] + (run[0] - d.grab[0]) * 0.5, d.grab[1] + (run[1] - d.grab[1]) * 0.5];
+      d.target = w;
+      refresh(d);
+      if (d.options.length > 1) cycle(d, 1);
+      d.target = null;
+      d.plan = null;
+      d.peek = d.option ? d.option.label : null;
+      s.drag = d;
+      U.announce(d.peek ? `${d.peek}. Drag to fold.` : 'Drag to fold.');
+      renderTitle();
+      camera.redraw();
+    },
     tap(p) {
+      if (s.drag) {
+        s.drag = null;
+        renderTitle();
+        camera.redraw();
+      }
       if (!s.hinted && P.onPaper(current(), camera.world(...p))) {
         s.hinted = true;
         U.toast('Drag the paper to fold it. The crease falls halfway.');
@@ -211,9 +308,7 @@
   function updateHeld() {
     const h = s.held;
     h.target = s.cursor.slice();
-    const plan = P.planFold(current(), h.grab, h.target, s.mode, s.who);
-    h.plan = plan.ok ? plan : null;
-    h.why = plan.ok ? null : plan.why;
+    refresh(h);
     renderTitle();
   }
 
@@ -221,7 +316,7 @@
     const near = P.snap(current(), s.cursor, 0.006, 0.004);
     const where = `${G.formatNumber(s.cursor[0], 3)}, ${G.formatNumber(s.cursor[1], 3)}`;
     const what = near.kind === 'landmark' ? 'Corner or midpoint' : near.kind === 'edge' ? 'On an edge' : P.onPaper(current(), s.cursor) ? 'On the paper' : 'Off the paper';
-    const state = s.held ? (s.held.plan ? 'Fold ready.' : 'No fold here.') : '';
+    const state = s.held ? (s.held.plan ? `${s.held.option.label}.${s.held.options.length > 1 ? ' L for another choice.' : ''}` : 'No fold here.') : '';
     return `${what} at ${where}. ${state}`;
   }
 
@@ -265,14 +360,14 @@
         U.toast('Move the cursor onto the paper first.');
         return;
       }
-      s.held = { grab: hit.p, target: hit.p, plan: null, why: 'short' };
+      s.held = { grab: hit.p, target: hit.p, plan: null, why: 'short', options: [], option: null, want: null, prefer: s.prefer };
       renderTitle();
       U.announce('Picked up. Move to where it should go, then press Space. Escape puts it back.');
       camera.redraw();
       return;
     }
     const h = s.held;
-    if (h.plan) commit(operation(h.grab, h.target), { animate: false });
+    if (h.plan) commit(operation(h), { animate: false });
     else if (h.why === 'short') putBack();
     else explain(h.why);
   }
@@ -280,31 +375,40 @@
   function putBack() {
     if (!s.held) return;
     const h = s.held;
-    if (h.plan) enqueue(transition(current(), h.plan.next, operation(h.grab, h.target)), { reverse: true });
+    if (h.plan) enqueue(transition(current(), h.plan.next, operation(h)), { reverse: true });
     s.held = null;
     renderTitle();
     U.announce('Put back.');
     camera.redraw();
   }
 
-  function setControls(mode, who) {
-    s.mode = mode;
-    s.who = who;
-    for (const b of U.$$('#fold-mode button')) b.setAttribute('aria-pressed', b.dataset.mode === mode);
-    for (const b of U.$$('#fold-who button')) b.setAttribute('aria-pressed', b.dataset.who === who);
-    if (s.held) updateHeld();
-    renderHint();
+  /* V and M say which way the next fold goes; L steps through the other choices (layers, direction). */
+  function choosePrefer(mode) {
+    s.prefer = mode;
+    const d = s.held || s.drag;
+    if (d) {
+      d.prefer = mode;
+      d.want = null;
+      if (d.options.length) {
+        d.option = choose(d);
+        d.plan = d.option.plan;
+        U.announce(d.option.label);
+      }
+    } else U.announce(`${mode === 'v' ? 'Valley' : 'Mountain'} fold next.`);
+    renderTitle();
     camera && camera.redraw();
   }
-  function matchModelControls() {
-    const guide = nextModelOp();
-    if (guide && guide.t === 'f') setControls(guide.m, guide.w);
-    else setControls(s.mode, s.who);
-  }
-  function chooseControls(mode, who) {
-    setControls(mode, who);
-    SF.app.changed();
-    U.announce(`${mode === 'v' ? 'Valley' : 'Mountain'} folds, ${who === 'all' ? 'all layers' : 'one flap'}.`);
+  function stepChoice(direction) {
+    const d = s.held || s.drag;
+    if (!d) {
+      U.toast('Pick up the paper first: the choices depend on where you fold.');
+      return;
+    }
+    if (cycle(d, direction)) {
+      U.announce(d.option.label);
+      renderTitle();
+      camera.redraw();
+    } else U.toast('There is only one way to fold it there.');
   }
 
   /* Another paper is a new sheet, in the history, so undo brings the old one back. */
@@ -326,6 +430,7 @@
     const letter = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     if (arrows[e.key]) moveCursor(...arrows[e.key], e.shiftKey);
     else if (e.key === '[' || e.key === ']') jump(e.key === ']' ? 1 : -1);
+    else if (e.key === ' ' && s.drag) stepChoice(e.shiftKey ? -1 : 1);
     else if (e.key === ' ' || e.key === 'Enter') pickOrDrop();
     else if (e.key === 'Escape') {
       if (s.held) putBack();
@@ -333,8 +438,8 @@
         s.showCursor = false;
         camera.redraw();
       }
-    } else if (letter === 'v' || letter === 'm') chooseControls(letter, s.who);
-    else if (letter === 'l') chooseControls(s.mode, s.who === 'all' ? 'flap' : 'all');
+    } else if (letter === 'v' || letter === 'm') choosePrefer(letter);
+    else if (letter === 'l') stepChoice(e.shiftKey ? -1 : 1);
     else if (letter === 't') act('o');
     else if (letter === 'r') act('r');
     else if (letter === 'u') act('u');
@@ -443,6 +548,25 @@
     U.ring(ctx, camera.screen(target), 9, U.colour('fold'), 2);
   }
 
+  /* Says, next to the finger, what letting go will do, and that there are other choices. */
+  function paintChoice(ctx, d) {
+    const label = d.option ? d.option.label + (d.snap === 'crease' ? ' · on a crease' : '') : d.peek;
+    const many = d.options.length;
+    const hint = many > 1 && d.option ? `${d.options.indexOf(d.option) + 1} of ${many}: ${d.coarse ? 'tap a second finger' : s.held ? 'press L' : 'Space or scroll'} for another` : '';
+    const [x, y] = camera.screen(d.target || d.grab);
+    const lines = [[label, 15, 700], ...(hint ? [[hint, 12, 500]] : [])];
+    const width = Math.max(...lines.map(([text, size, weight]) => { ctx.font = U.font(size, weight); return ctx.measureText(text).width; }));
+    const cx = U.clamp(x, width / 2 + 10, camera.w - width / 2 - 10);
+    const top = y > 96 ? y - 26 - (lines.length - 1) * 17 : y + 34;
+    ctx.save();
+    ctx.textAlign = 'center';
+    lines.forEach(([text, size, weight], i) => {
+      ctx.font = U.font(size, weight);
+      U.label(ctx, text, cx, top + i * 17, U.colour(i ? 'paper-ink' : 'fold'), U.colour('paper'));
+    });
+    ctx.restore();
+  }
+
   function paintMarks(ctx) {
     const preview = s.drag && s.drag.plan ? s.drag : s.held && s.held.plan ? s.held : null;
     if (preview) paintIntent(ctx, preview.plan, preview.grab, preview.target);
@@ -450,9 +574,11 @@
       const d = s.drag || s.held;
       U.ring(ctx, camera.screen(d.grab), 9, U.colour('fold'), 2);
     }
+    const active = s.drag || s.held;
+    if (active && (active.option || active.peek)) paintChoice(ctx, active);
     const guide = nextModelOp();
     if (guide && guide.t === 'f' && !s.drag && !s.held && !s.anims.length) {
-      const plan = P.planFold(current(), guide.g, guide.c, guide.m, guide.w);
+      const plan = P.planFold(current(), guide.g, guide.c, guide.m, guide.w, guide.d || 1);
       if (plan.ok) {
         paintCrease(ctx, plan.L, plan.mode);
         U.circle(ctx, camera.screen(guide.g), 6);
@@ -519,15 +645,23 @@
     const layers = P.thickness(current());
     const title = folds ? `${folds} ${folds === 1 ? 'fold' : 'folds'}` : 'Flat sheet';
     let detail = layers > 1 ? `${layers} layers at the thickest` : '';
-    if (s.held) detail = s.held.plan || s.held.why === 'short' ? 'Holding the paper. Space drops it.' : 'This crease misses the paper.';
+    if (s.held) detail = s.held.plan ? `${s.held.option.label}. Space drops it.` : s.held.why === 'short' ? 'Holding the paper. Space drops it.' : 'This crease misses the paper.';
+    else if (s.drag && s.drag.plan) detail = s.drag.option.label;
     else if (s.drag && !s.drag.plan && s.drag.why === 'miss') detail = 'This crease misses the paper.';
     U.setHTML($('#fold-title'), `<b>${title}</b><span>${detail}</span>`);
   }
 
+  /* The panel shows what the moment needs. Before the first fold: the paper and the guides to start from.
+     Once folding has begun they are gone (undo back to a flat sheet, or take a new one, to see them again). */
+  const starting = () => foldCount() === 0 && !s.model;
+
   function renderHint() {
-    const way = s.mode === 'v' ? 'towards you' : 'away, behind the model';
-    const what = s.who === 'all' ? 'The whole stack moves.' : 'Only the flap under your finger moves, with anything attached to it.';
-    $('#fold-hint').textContent = `Drag the paper to fold it ${way}. ${what}`;
+    const touch = matchMedia('(pointer: coarse)').matches;
+    $('#fold-hint').textContent = starting()
+      ? 'Drag a corner or an edge of the paper to fold it.'
+      : touch
+        ? 'Drag to fold. Hold, or tap a second finger while dragging, for another layer or direction.'
+        : 'Drag to fold. Space, scroll or right-click while dragging picks another layer or direction.';
   }
 
   function renderModel() {
@@ -588,11 +722,13 @@
     renderHint();
     renderModel();
     renderPattern();
-    $('#unfold').disabled = P.isFlat(current());
-    $('#new-sheet').disabled = P.isFresh(current());
+    const first = starting();
+    $('#fold-start').hidden = !first;
+    $('#unfold').hidden = P.isFlat(current());
+    $('#new-sheet').hidden = first;
+    $('#fold-pattern').hidden = !P.pattern(s.states, s.index).length;
     $('#paper-now').textContent = current().sheet.name;
     if (picker) picker.refresh();
-    $('#see-3d').disabled = !s.index;
   }
 
   function setColour(name) {
@@ -632,21 +768,12 @@
   }
 
   function bind() {
-    $('#fold-mode').addEventListener('click', e => {
-      const b = e.target.closest('button');
-      if (b) chooseControls(b.dataset.mode, s.who);
-    });
-    $('#fold-who').addEventListener('click', e => {
-      const b = e.target.closest('button');
-      if (b) chooseControls(s.mode, b.dataset.who);
-    });
     $('#turn-over').addEventListener('click', () => act('o'));
     $('#rotate').addEventListener('click', () => act('r'));
     $('#unfold').addEventListener('click', () => act('u'));
     $('#new-sheet').addEventListener('click', () => {
       if (commit({ t: 'n' })) U.toast('New sheet. Undo brings the old one back.');
     });
-    $('#see-3d').addEventListener('click', () => SF.app.watch('fold'));
     $('#swatches').addEventListener('click', e => {
       const b = e.target.closest('button');
       if (!b) return;
@@ -704,14 +831,11 @@
       const backup = d.backup && typeof d.backup === 'object' ? P.replay(d.backup.ops) : null;
       s.backup = backup && backup.ops.length ? { ops: backup.ops, index: U.clamp(Number(d.backup.index) || 0, 0, backup.ops.length) } : null;
       setColour(d.kami);
-      s.mode = d.mode === 'm' ? 'm' : 'v';
-      s.who = d.who === 'flap' ? 'flap' : 'all';
       camera.manual = false;
-      matchModelControls();
       render();
       return { dropped: given - s.ops.length };
     },
-    snapshot: () => ({ ops: s.ops, index: s.index, mode: s.mode, who: s.who, kami: s.kami, model: s.model, backup: s.backup }),
+    snapshot: () => ({ ops: s.ops, index: s.index, kami: s.kami, model: s.model, backup: s.backup }),
     history: () => ({ ops: s.ops, states: s.states, index: s.index, model: modelItem() }),
     show() { camera.resize(); },
     resize() { camera.resize(); },

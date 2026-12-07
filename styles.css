@@ -215,7 +215,7 @@ main { grid-area: main; position: relative; min-height: 0; }
 #pane-fold-models .list-item, #fold-models .list-item { padding-left: 0; padding-right: 0; }
 
 /* ---------- free fold ---------- */
-.fold-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 6px; }
+.fold-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 6px; margin-top: 10px; }
 .fold-actions .button { padding: 0 8px; }
 .swatches { display: flex; flex-wrap: wrap; gap: 4px; }
 .swatch { display: grid; place-items: center; width: 48px; height: 48px; padding: 0; border: 0; border-radius: 10px; background: transparent; }

@@ -39,15 +39,18 @@
     return { f, index, A, B, sheetA: toSheet(A), sheetB: toSheet(B) };
   }
 
-  /* The layer under the finger: the top one for a valley fold, the bottom one for a mountain fold. */
-  function pickSeed(movable, grab, mode) {
+  /* The layers under the finger: the top `depth` of them for a valley fold, the bottom `depth`
+     for a mountain fold. Depth 1 is the single layer you see (valley) or the one at the back (mountain). */
+  function pickSeeds(movable, grab, mode, depth = 1) {
     let touching = movable.filter(p => G.containsPoint(p.f.shape, grab, 1e-6));
     if (!touching.length) {
       const near = movable.map(p => [G.distanceToPolygon(p.A, grab), p]).sort((a, b) => a[0] - b[0])[0];
-      if (!near || near[0] > 0.06) return null;
+      if (!near || near[0] > 0.06) return [];
       touching = [near[1]];
     }
-    return touching.reduce((best, p) => ((mode === 'v' ? p.index > best.index : p.index < best.index) ? p : best));
+    touching.sort((a, b) => a.index - b.index);
+    const n = Math.max(1, Math.min(depth, touching.length));
+    return mode === 'v' ? touching.slice(touching.length - n) : touching.slice(0, n);
   }
 
   /* Joined by paper somewhere other than along the new crease? */
@@ -58,9 +61,9 @@
 
   /* Everything that has to travel with the seed layer: paper attached to it (it must not
      tear) and layers lying on the outside of it (it cannot pass through them). */
-  function gather(seed, movable, L, mode) {
-    const moving = new Set([seed]);
-    const queue = [seed];
+  function gather(seeds, movable, L, mode) {
+    const moving = new Set(seeds);
+    const queue = seeds.slice();
     while (queue.length) {
       const q = queue.pop();
       for (const r of movable) {
@@ -95,8 +98,11 @@
     return total;
   }
 
-  /* Works out a fold without making it. Returns {ok:false, why} or the pieces and the result. */
-  function planFold(state, grab, target, mode = 'v', who = 'all') {
+  /* Works out a fold without making it. Returns {ok:false, why} or the pieces and the result.
+     who is 'all' (everything on the grabbed side) or 'flap' (the layers under the finger, and
+     whatever has to travel with them); depth says how many layers that is: 1 is the single
+     layer on top (valley) or at the back (mountain). */
+  function planFold(state, grab, target, mode = 'v', who = 'all', depth = 1) {
     if (G.distance(grab, target) < MIN_DRAG) return { ok: false, why: 'short' };
     const L = G.bisector(grab, target); /* the grabbed side is negative */
     const parts = state.facets.map((f, i) => split(f, i, L));
@@ -104,9 +110,9 @@
     if (!movable.length) return { ok: false, why: 'miss' };
     let moving;
     if (who === 'flap') {
-      const seed = pickSeed(movable, grab, mode);
-      if (!seed) return { ok: false, why: 'miss' };
-      moving = gather(seed, movable, L, mode);
+      const seeds = pickSeeds(movable, grab, mode, depth);
+      if (!seeds.length) return { ok: false, why: 'miss' };
+      moving = gather(seeds, movable, L, mode);
     } else moving = new Set(movable);
     if (hingeLength(moving, parts, L) < MIN_HINGE) return { ok: false, why: 'miss' };
 
@@ -132,6 +138,7 @@
     const facets = mode === 'v' ? stay.concat(landed) : landed.concat(stay);
     return {
       ok: true, L, mode, stay, lifted, stayAt, liftedAt,
+      moved: [...moving].map(p => p.index).sort((a, b) => a - b), /* which of the old layers travel */
       opened: { facets: opened, rest: state.rest, sheet: state.sheet },
       next: { facets, rest: state.rest, sheet: state.sheet }
     };
@@ -144,7 +151,7 @@
   function applyOp(state, op) {
     switch (op.t) {
       case 'f': {
-        const plan = planFold(state, op.g, op.c, op.m, op.w);
+        const plan = planFold(state, op.g, op.c, op.m, op.w, op.d || 1);
         return plan.ok ? plan.next : null;
       }
       case 'u':
@@ -174,7 +181,13 @@
     if (['u', 'o', 'r'].includes(op.t)) return { t: op.t };
     if (op.t !== 'f' || !isPoint(op.g) || !isPoint(op.c)) return null;
     if (!['v', 'm'].includes(op.m) || !['all', 'flap'].includes(op.w)) return null;
-    return { t: 'f', g: op.g.slice(), c: op.c.slice(), m: op.m, w: op.w };
+    const out = { t: 'f', g: op.g.slice(), c: op.c.slice(), m: op.m, w: op.w };
+    /* how many layers a one-flap fold takes: left out when it is the usual single layer */
+    if (op.d !== undefined && op.d !== 1) {
+      if (!Number.isInteger(op.d) || op.d < 1 || op.d > MAX_FACETS) return null;
+      if (op.w === 'flap') out.d = op.d;
+    }
+    return out;
   }
 
   /* Rebuilds every state from a list of operations, keeping the longest good beginning. */
@@ -189,6 +202,95 @@
       states.push(next);
     }
     return { ops, states };
+  }
+
+  const touches = (poly, p, tolerance = 1e-6) =>
+    poly.some((v, i) => G.distance(p, G.nearestOnSegment(p, v, poly[(i + 1) % poly.length])) <= tolerance);
+
+  /* Every distinct way the same drag could fold the paper, the likeliest first.
+
+     A drag fixes the crease. What is left to choose is the direction (valley towards you,
+     mountain behind) and how many of the layers under the finger go with it. The usual choice is
+     the layers whose edge you are holding, counted from the top for a valley and from the back
+     for a mountain: a corner that several layers share lifts them all, a flap's corner lying
+     over the middle of the sheet lifts the flap alone. Choices that would move exactly the same
+     paper the same way are listed once. Each option is {m, w, d, plan, label, layers, here}
+     and {t:'f', g, c, m, w, d} makes it. */
+  function foldOptions(state, grab, target) {
+    if (G.distance(grab, target) < MIN_DRAG) return [];
+    const layers = [];
+    state.facets.forEach((f, i) => { if (G.containsPoint(f.shape, grab, 1e-6)) layers.push(i); });
+    const n = Math.max(1, layers.length);
+    const held = i => touches(state.facets[i].shape, grab);
+    let fromTop = 0;
+    for (let k = layers.length - 1; k >= 0 && held(layers[k]); k--) fromTop++;
+    let fromBack = 0;
+    for (let k = 0; k < layers.length && held(layers[k]); k++) fromBack++;
+
+    const options = [];
+    const seen = new Set();
+    const began = performance.now();
+    for (const m of ['v', 'm']) {
+      const usual = Math.max(1, m === 'v' ? fromTop : fromBack);
+      /* every depth on an ordinary stack; on a very thick one only the ends, which is what anyone
+         steps to, so that this stays quick enough to run on every pointer move */
+      const depths = [usual];
+      const wanted = n <= 6 ? Array.from({ length: n }, (_, i) => i + 1) : [1, 2, 3, n - 1, n];
+      for (const d of wanted) if (d !== usual && !depths.includes(d)) depths.push(d);
+      const tries = depths.map(d => ({ m, w: 'flap', d }));
+      tries.push({ m, w: 'all', d: 1 });
+      for (const t of tries) {
+        /* the likeliest choices come first, so on a huge stack it is the rare ones that give way */
+        if (options.length && performance.now() - began > 12) return options;
+        const plan = planFold(state, grab, target, t.m, t.w, t.d);
+        if (!plan.ok) continue;
+        const key = m + ':' + plan.moved.join(',');
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const here = plan.moved.filter(i => layers.includes(i)).length;
+        const edge = m === 'v' ? 'top' : 'bottom';
+        let which = '';
+        if (t.w === 'all') which = 'everything';
+        else if (n > 1) which = here >= n ? `all ${n} layers` : here === 1 ? `${edge} layer` : `${edge} ${here} layers`;
+        options.push({
+          m, w: t.w, d: t.w === 'flap' && t.d > 1 ? t.d : undefined, plan, key, layers: n, here,
+          label: [m === 'v' ? 'Valley' : 'Mountain', which].filter(Boolean).join(' · ')
+        });
+      }
+    }
+    return options;
+  }
+
+  /* Every crease line the paper carries now, where it lies on the table, each listed once. */
+  const lineCache = new WeakMap();
+  function foldLines(state) {
+    if (lineCache.has(state)) return lineCache.get(state);
+    const lines = [];
+    for (const c of creases(state)) {
+      const T = state.facets[c.i].T;
+      const L = G.lineThrough(G.apply(T, c.p), G.apply(T, c.q));
+      if (L && !lines.some(M => G.sameLine(L, M, 1e-6))) lines.push(L);
+    }
+    lineCache.set(state, lines);
+    return lines;
+  }
+
+  /* A hand cannot drop a point exactly where an old crease would send it, and a miss of one
+     pixel leaves a hairline sliver. If dropping the grabbed point near `target` is within
+     `radius` of where folding along an existing crease would put it, this says where that is. */
+  function creaseTarget(state, grab, target, radius) {
+    let best = null;
+    let reach = radius;
+    for (const L of foldLines(state)) {
+      if (Math.abs(G.signedDistance(L, grab)) < radius) continue; /* the grab is on the crease: nothing to fold */
+      const c = G.reflect(L, grab);
+      const miss = G.distance(c, target);
+      if (miss < reach) {
+        reach = miss;
+        best = { c, line: L, miss };
+      }
+    }
+    return best;
   }
 
   const creaseCache = new WeakMap();
@@ -310,7 +412,7 @@
   const extent = state => G.bounds(state.facets.flatMap(f => f.shape));
 
   SF.paper = {
-    fresh, facet, faceUp, isFlat, isFresh, planFold, applyOp, replay, cleanOp, creases, pattern,
+    fresh, facet, faceUp, isFlat, isFresh, planFold, foldOptions, creaseTarget, applyOp, replay, cleanOp, creases, pattern,
     levels, thickness, landmarks, snap, onPaper, extent, turnOverMotion, rotateMotion,
     centreOf, CENTRE, MIN_DRAG, MAX_OPS
   };

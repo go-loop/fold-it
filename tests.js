@@ -127,55 +127,7 @@ test('classic results are exact', () => {
 console.log('\nFree folding');
 
 /* The rules a real sheet obeys when it lies flat. */
-function physicalFaults(state) {
-  const faults = [];
-  const fsx = state.facets;
-  const total = fsx.reduce((t, f) => t + G.area(f.shape), 0);
-  if (Math.abs(total - G.area(state.sheet.poly)) > 1e-6) faults.push('area changed to ' + total);
-  const joins = P.creases(state).map(c => {
-    const p = G.apply(fsx[c.i].T, c.p);
-    const q = G.apply(fsx[c.i].T, c.q);
-    if (G.distance(p, G.apply(fsx[c.j].T, c.p)) > 1e-6 || G.distance(q, G.apply(fsx[c.j].T, c.q)) > 1e-6) faults.push('paper torn');
-    const line = G.lineThrough(p, q);
-    const side = f => Math.sign(G.signedDistance(line, G.centroid(f.shape)));
-    return { ...c, p, q, line, si: side(fsx[c.i]), sj: side(fsx[c.j]) };
-  });
-  const EPSILON = 2e-5;
-  const inside = (f, p) => G.containsPoint(f.shape, p, -EPSILON / 4);
-  /* no layer passes through a crease or a seam */
-  for (const c of joins) {
-    const lo = Math.min(c.i, c.j);
-    const hi = Math.max(c.i, c.j);
-    for (const t of [0.13, 0.37, 0.5, 0.71, 0.89]) {
-      const m = [c.p[0] + t * (c.q[0] - c.p[0]), c.p[1] + t * (c.q[1] - c.p[1])];
-      const sides = [1, -1].map(s => [m[0] + s * EPSILON * c.line.a, m[1] + s * EPSILON * c.line.b]);
-      for (let k = lo + 1; k < hi; k++) {
-        if (inside(fsx[k], sides[0]) && inside(fsx[k], sides[1])) faults.push(`layer ${k} passes through the join ${lo}–${hi} (${c.type})`);
-      }
-    }
-  }
-  /* creases on the same stretch must nest, and seams must keep their order */
-  for (let x = 0; x < joins.length; x++) {
-    for (let y = x + 1; y < joins.length; y++) {
-      const c = joins[x];
-      const d = joins[y];
-      if (new Set([c.i, c.j, d.i, d.j]).size < 4) continue;
-      if (!G.sharedSegments([c.p, c.q], [d.p, d.q]).length) continue;
-      const dsi = Math.sign(G.signedDistance(c.line, G.centroid(fsx[d.i].shape)));
-      const dsj = Math.sign(G.signedDistance(c.line, G.centroid(fsx[d.j].shape)));
-      const cFolded = c.si === c.sj;
-      const dFolded = dsi === dsj;
-      const within = (k, a, b) => k > Math.min(a, b) && k < Math.max(a, b);
-      if (cFolded && dFolded && c.si === dsi) {
-        if (within(d.i, c.i, c.j) !== within(d.j, c.i, c.j)) faults.push('two creases interleave');
-      } else if (!cFolded && !dFolded) {
-        const [da, db] = dsi === c.si ? [d.i, d.j] : [d.j, d.i];
-        if (Math.sign(c.i - da) !== Math.sign(c.j - db)) faults.push('two seams cross');
-      }
-    }
-  }
-  return faults;
-}
+const { physicalFaults } = require('./checks.js');
 
 const SHEET = P.fresh();
 
@@ -269,6 +221,105 @@ test('damaged saved folds keep their good beginning', () => {
   for (const junk of [null, 'x', 4, {}]) check(P.replay(junk).ops.length === 0, 'junk accepted');
 });
 
+
+console.log('\nChoosing layers and creases');
+
+const sig = o => `${o.m}:${o.plan.moved.join(',')}`;
+const same = (a, b) => a.facets.length === b.facets.length &&
+  a.facets.every((f, i) => f.shape.every((p, k) => G.distance(p, b.facets[i].shape[k]) < 1e-9));
+
+test('a corner shared by two layers offers the top layer, both layers, and the back, in either direction', () => {
+  const half = P.applyOp(SHEET, { t: 'f', g: [0, 0], c: [1, 1], m: 'v', w: 'all' });
+  const options = P.foldOptions(half, [1, 1], [0.6, 0.6]);
+  const moved = options.map(sig);
+  for (const want of ['v:1', 'v:0,1', 'm:0', 'm:0,1']) check(moved.includes(want), `no option moves ${want}; got ${moved}`);
+  check(new Set(moved).size === moved.length, 'two options move the same paper the same way');
+  check(options.every(o => o.plan.ok && o.label), 'an option without a plan or a name');
+});
+
+test('a shared corner lifts the layers whose edge you hold; a flap over the middle of the sheet lifts the flap alone', () => {
+  const half = P.applyOp(SHEET, { t: 'f', g: [0, 0], c: [1, 1], m: 'v', w: 'all' });
+  check(sig(P.foldOptions(half, [1, 1], [0.6, 0.6])[0]) === 'v:0,1', 'a shared corner should lift both layers first');
+  const tip = P.applyOp(SHEET, { t: 'f', g: [0, 0], c: [0.5, 0.5], m: 'v', w: 'all' });
+  check(P.thickness(tip) === 2, 'setup');
+  /* folding the tip back towards its hinge leaves it free, so it goes alone */
+  const first = P.foldOptions(tip, [0.5, 0.5], [0.3, 0.3])[0];
+  check(first.m === 'v' && first.plan.moved.length === 1, 'the tip over the sheet should lift alone, moved ' + first.plan.moved);
+  /* dragged the other way the hinge is on the moving side, so the paper it joins must come too: no choice to offer */
+  const forced = P.foldOptions(tip, [0.5, 0.5], [0.8, 0.8]).filter(o => o.m === 'v');
+  check(forced.length === 1 && forced[0].plan.moved.length === 2, 'a flap cannot leave the paper it is joined to behind');
+});
+
+test('on a single layer there is just valley and mountain', () => {
+  const options = P.foldOptions(SHEET, [0, 0], [1, 1]);
+  check(options.map(o => o.label).join() === 'Valley,Mountain', options.map(o => o.label).join());
+});
+
+test('no options for a drag that is too short or misses the paper', () => {
+  check(!P.foldOptions(SHEET, [0.5, 0.5], [0.5, 0.5]).length, 'a zero drag');
+  check(!P.foldOptions(SHEET, [0, 0.5], [3, 0.5]).length, 'a drag that flips the whole sheet');
+});
+
+test('depth: a fold can take any number of layers from the top, and is saved so', () => {
+  const op = { t: 'f', g: [1, 1], c: [0.6, 0.6], m: 'v', w: 'flap', d: 2 };
+  const half = P.applyOp(SHEET, { t: 'f', g: [0, 0], c: [1, 1], m: 'v', w: 'all' });
+  check(P.planFold(half, op.g, op.c, 'v', 'flap', 2).moved.length === 2, 'depth 2 moves two');
+  check(P.planFold(half, op.g, op.c, 'v', 'flap', 1).moved.length === 1, 'depth 1 moves one');
+  const run = P.replay([{ t: 'f', g: [0, 0], c: [1, 1], m: 'v', w: 'all' }, op]);
+  check(run.ops.length === 2 && run.ops[1].d === 2, 'depth survives replay');
+  check(P.cleanOp({ ...op, d: 1 }).d === undefined, 'depth 1 is the usual, left out');
+  for (const bad of [0, -1, 2.5, '2', null, 1e9, NaN]) check(P.cleanOp({ ...op, d: bad }) === null, 'accepted depth ' + bad);
+  check(P.cleanOp({ ...op, w: 'all', d: 3 }).d === undefined, 'depth means nothing for the whole stack');
+  check(JSON.stringify(P.cleanOp({ t: 'f', g: [0, 0], c: [1, 1], m: 'v', w: 'flap' })) === '{"t":"f","g":[0,0],"c":[1,1],"m":"v","w":"flap"}', 'old saved folds read unchanged');
+});
+
+test('every option replays from its saved fold exactly as it was previewed, and the paper stays whole (400 random folds)', () => {
+  let middle = 0;
+  for (let run = 0; run < 400; run++) {
+    let state = SHEET;
+    for (let n = 0; n < 7; n++) {
+      const marks = P.landmarks(state);
+      const g = marks[Math.floor(random() * marks.length)];
+      const c = random() < 0.5 ? marks[Math.floor(random() * marks.length)] : [random() * 1.4 - 0.2, random() * 1.4 - 0.2];
+      const options = P.foldOptions(state, g, c);
+      if (!options.length) continue;
+      const o = options[Math.floor(random() * options.length)];
+      if (o.layers > 2 && o.here > 1 && o.here < o.layers) middle++;
+      const made = P.applyOp(state, { t: 'f', g, c, m: o.m, w: o.w, ...(o.d ? { d: o.d } : {}) });
+      check(made && same(made, o.plan.next), `option "${o.label}" does not replay as previewed`);
+      const faults = physicalFaults(made);
+      check(!faults.length, `${faults[0]} after "${o.label}"`);
+      state = made;
+    }
+  }
+  check(middle > 0, 'no middle layer was ever offered');
+});
+
+test('a hand-placed drop lands exactly on an old crease, so re-folding it leaves no sliver', () => {
+  const unfolded = P.replay([{ t: 'f', g: [0, 0], c: [0.4, 0.2], m: 'v', w: 'all' }, { t: 'u' }]).states.at(-1);
+  check(unfolded.facets.length === 2, 'setup');
+  for (const miss of [0.001, 0.004, 0.01, 0.02]) {
+    for (let k = 0; k < 24; k++) {
+      const a = k * Math.PI / 12;
+      const drop = [0.4 + miss * Math.cos(a), 0.2 + miss * Math.sin(a)];
+      const hit = P.creaseTarget(unfolded, [0, 0], drop, 0.03);
+      check(hit && G.distance(hit.c, [0.4, 0.2]) < 1e-9, `a drop ${miss} off did not snap to the crease`);
+      const again = P.applyOp(unfolded, { t: 'f', g: [0, 0], c: hit.c, m: 'v', w: 'all' });
+      check(again && again.facets.length === 2, 're-folding along the crease added facets: ' + (again && again.facets.length));
+    }
+  }
+  check(P.creaseTarget(unfolded, [0, 0], [0.9, 0.9], 0.03) === null, 'snapped to a crease far away');
+  check(P.creaseTarget(SHEET, [0, 0], [0.4, 0.2], 0.05) === null, 'a blank sheet has no creases to snap to');
+  check(P.creaseTarget(unfolded, [0.2, 0.1], [0.5, 0.5], 0.05) === null || G.distance(P.creaseTarget(unfolded, [0.2, 0.1], [0.5, 0.5], 0.05).c, [0.2, 0.1]) > 0.04, 'a grab on the crease must not fold onto itself');
+});
+
+test('the built-in models still make exactly their saved folds (depth is optional)', () => {
+  for (const item of L.MODELS) {
+    const run = P.replay(L.opsOf(item));
+    check(run.ops.length === item.ops.length, `${item.name} lost moves`);
+    check(run.ops.every(op => op.d === undefined), `${item.name} gained a depth`);
+  }
+});
 
 console.log('\nSheets, and the plane beyond them');
 

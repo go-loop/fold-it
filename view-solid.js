@@ -154,12 +154,12 @@
 
   const change = (ops, states, i) => ({
     op: ops[i], before: states[i], after: states[i + 1],
-    plan: ops[i].t === 'f' ? P.planFold(states[i], ops[i].g, ops[i].c, ops[i].m, ops[i].w) : null
+    plan: ops[i].t === 'f' ? P.planFold(states[i], ops[i].g, ops[i].c, ops[i].m, ops[i].w, ops[i].d || 1) : null
   });
 
   const opName = op => ({
     u: 'Unfold', o: 'Turn over', r: 'Rotate 45 degrees', n: 'Take a new sheet'
-  }[op.t] || `${op.m === 'v' ? 'Valley' : 'Mountain'} fold, ${op.w === 'all' ? 'whole stack' : 'one flap'}`);
+  }[op.t] || `${op.m === 'v' ? 'Valley' : 'Mountain'} fold, ${op.w === 'all' ? 'whole stack' : op.d > 1 ? `${op.d} layers` : 'one flap'}`);
 
   /* Unfolding is shown honestly: every fold since the sheet was last flat, run backwards. */
   function unfoldingFrame(history, i) {
