@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fold It</title>
+<meta name="description" content="Fold paper by the seven Huzita–Hatori axioms, fold it freely, and watch it in 3D.">
+<meta name="theme-color" content="#08353b">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2 2h13l7 7v13H2z' fill='%23fffaf0' stroke='%2314313a' stroke-width='1.4'/%3E%3Cpath d='M15 2v7h7z' fill='%23ff8fab' stroke='%2314313a' stroke-width='1.4'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app" id="app">
+
+  <h1 class="brand">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 2h13l7 7v13H2z" style="fill:var(--paper);stroke:var(--paper-ink)" stroke-width="1.4" stroke-linejoin="round"/><path d="M15 2v7h7z" style="fill:var(--kami);stroke:var(--paper-ink)" stroke-width="1.4" stroke-linejoin="round"/></svg>
+    Fold It
+  </h1>
+
+  <div class="header-actions">
+    <button class="icon-button" id="undo" aria-label="Undo" title="Undo (Ctrl+Z)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 010 12h-3"/></svg></button>
+    <button class="icon-button" id="redo" aria-label="Redo" title="Redo (Ctrl+Shift+Z)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3"/></svg></button>
+    <button class="icon-button" id="theme" aria-label="Switch light or dark" title="Light or dark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 010 16z" fill="currentColor"/></svg></button>
+    <button class="icon-button" id="help-open" aria-label="Help and keyboard keys" title="Help"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 114 2c-1 .7-1.6 1.2-1.6 2.4M12 17.2v.1"/></svg></button>
+  </div>
+
+  <nav class="tabs" aria-label="Views">
+    <button data-view="fold">Fold</button>
+    <button data-view="solid">3D</button>
+    <button data-view="construct">Geometry</button>
+    <button data-view="axioms">Axioms</button>
+  </nav>
+
+  <main>
+
+    <!-- Construct: creases made with the seven axioms -->
+    <section class="view" id="view-construct" aria-label="Geometry">
+      <div class="stage">
+        <canvas id="sheet" tabindex="0" role="application" aria-label="Construction sheet. Arrow keys move the cursor, Space selects, Enter folds. Press question mark for all keys."></canvas>
+        <div class="overlay top-left">
+          <button class="chip" id="grid-toggle" aria-pressed="true">Grid</button>
+          <button class="chip" id="snap-toggle" aria-pressed="true">Snap</button>
+        </div>
+        <div class="overlay top-right" data-zoom="sheet">
+          <button class="chip square" data-step="out" aria-label="Zoom out"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+          <button class="chip square" data-step="in" aria-label="Zoom in"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+          <button class="chip square" data-step="fit" aria-label="Fit the sheet"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+        </div>
+        <div class="readout" id="coords" aria-hidden="true"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head">
+          <div class="segmented" id="construct-panes" role="group" aria-label="Panel">
+            <button data-pane="fold" aria-pressed="true">Fold</button>
+            <button data-pane="steps" aria-pressed="false">Steps <span id="step-count">0</span></button>
+            <button data-pane="classics" aria-pressed="false">Classics</button>
+            <button data-pane="paper" aria-pressed="false">Paper</button>
+          </div>
+        </div>
+        <div class="panel-body" id="pane-fold">
+          <div id="lesson" hidden></div>
+          <div class="toolstrip" id="toolstrip" role="group" aria-label="Fold tool"></div>
+          <div id="coach"></div>
+        </div>
+        <div class="panel-body" id="pane-steps" hidden>
+          <ol class="list bleed" id="step-list"></ol>
+          <div class="row">
+            <button class="button" id="export-drawing">Download drawing</button>
+            <button class="button" id="file-save">Save to file</button>
+            <button class="button" id="file-open">Open file</button>
+            <button class="button quiet" id="clear-steps">Start a blank sheet</button>
+            <input type="file" id="file-input" accept=".json,application/json" hidden>
+          </div>
+        </div>
+        <div class="panel-body" id="pane-classics" hidden></div>
+        <div class="panel-body" id="pane-paper" hidden>
+          <p class="say">Start from any convex shape. The square is the usual choice, and the only one the classics are written for.</p>
+          <div id="paper-picker"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Free fold: flat-fold the real layers -->
+    <section class="view" id="view-fold" aria-label="Fold" hidden>
+      <div class="stage">
+        <canvas id="table" tabindex="0" role="application" aria-label="Folding table. Arrow keys move the cursor, Space picks up and drops the paper, Escape cancels."></canvas>
+        <div class="stage-title" id="fold-title"></div>
+        <div class="overlay top-right" data-zoom="table">
+          <button class="chip square" data-step="out" aria-label="Zoom out"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+          <button class="chip square" data-step="in" aria-label="Zoom in"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+          <button class="chip square" data-step="fit" aria-label="Fit the paper"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head">
+          <div class="segmented" id="fold-mode" role="group" aria-label="Fold direction">
+            <button data-mode="v" aria-pressed="true" title="Fold towards you (V)">Valley</button>
+            <button data-mode="m" aria-pressed="false" title="Fold behind (M)">Mountain</button>
+          </div>
+          <div class="segmented" id="fold-who" role="group" aria-label="Which layers">
+            <button data-who="all" aria-pressed="true" title="Fold the whole stack (L)">All layers</button>
+            <button data-who="flap" aria-pressed="false" title="Fold just the flap you grab (L)">One flap</button>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div id="model-guide" hidden></div>
+          <h2 class="first">Fold along with a guide</h2>
+          <ul class="list" id="fold-models"></ul>
+          <div class="fold-actions">
+            <button class="button" id="turn-over">Turn over</button>
+            <button class="button" id="rotate">Rotate 45°</button>
+            <button class="button" id="unfold">Unfold</button>
+            <button class="button" id="new-sheet">New sheet</button>
+            <button class="button" id="see-3d">See it in 3D</button>
+          </div>
+          <p class="say soft" id="fold-hint" style="margin-top:10px"></p>
+          <details class="paper-choice" id="paper-choice">
+            <summary><span>Paper shape</span><b id="paper-now">Square</b></summary>
+            <div id="fold-paper"></div>
+          </details>
+          <h2>Crease pattern</h2>
+          <div class="pattern">
+            <svg id="crease-map" viewBox="-0.02 -0.02 1.04 1.04" role="img" aria-label="Crease pattern on the unfolded sheet"></svg>
+            <div class="legend">
+              <span><svg viewBox="0 0 38 8" aria-hidden="true"><path d="M2 4h34" style="stroke:var(--valley)" stroke-width="2" stroke-dasharray="6 4"/></svg>Valley</span>
+              <span><svg viewBox="0 0 38 8" aria-hidden="true"><path d="M2 4h34" style="stroke:var(--mountain)" stroke-width="2" stroke-dasharray="8 3 2 3"/></svg>Mountain</span>
+              <span><svg viewBox="0 0 38 8" aria-hidden="true"><path d="M2 4h34" style="stroke:var(--valley)" stroke-width="1.4" stroke-dasharray="6 4" opacity=".5"/></svg>Faint: opened out</span>
+              <button class="button" id="export-pattern">Download pattern</button>
+            </div>
+          </div>
+          <h2>Paper colour</h2>
+          <div class="swatches" id="swatches" role="group" aria-label="Paper colour"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3D replay -->
+    <section class="view" id="view-solid" aria-label="3D" hidden>
+      <div class="stage">
+        <canvas id="solid" tabindex="0" role="application" aria-label="3D view. Arrow keys turn the paper, plus and minus zoom, Space plays or pauses, comma and full stop step."></canvas>
+        <div class="stage-title" id="solid-title"></div>
+        <div class="overlay top-right" data-zoom="solid">
+          <button class="chip square" data-step="out" aria-label="Zoom out"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+          <button class="chip square" data-step="in" aria-label="Zoom in"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+          <button class="chip square" data-step="fit" aria-label="Reset the view"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+        </div>
+        <div class="empty" id="solid-empty" hidden></div>
+      </div>
+      <div class="panel player">
+        <div class="segmented" id="solid-source" role="group" aria-label="What to replay">
+          <button data-source="construction" aria-pressed="true">Construction</button>
+          <button data-source="fold" aria-pressed="false">Fold</button>
+        </div>
+        <input type="range" id="scrub" min="0" max="1" step="0.001" value="0" aria-label="Fold timeline">
+        <div class="transport">
+          <button class="icon-button" id="first" aria-label="Go to the start"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14M19 5 9 12l10 7z"/></svg></button>
+          <button class="icon-button" id="previous" aria-label="Previous fold"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+          <button class="icon-button play" id="play" aria-label="Play"></button>
+          <button class="icon-button" id="next" aria-label="Next fold"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+          <button class="icon-button" id="last" aria-label="Go to the end"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M5 5l10 7-10 7z"/></svg></button>
+          <select id="speed" aria-label="Playback speed">
+            <option value="0.25">¼×</option><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option>
+          </select>
+        </div>
+        <p class="player-note">Drag the paper to turn it. Pinch or scroll to zoom. Double-tap to reset.</p>
+      </div>
+    </section>
+
+    <!-- Reference -->
+    <section class="view" id="view-axioms" aria-label="Axioms" hidden>
+      <div class="page" id="axioms-page"></div>
+    </section>
+
+  </main>
+</div>
+
+<dialog id="help" aria-labelledby="help-title">
+  <div class="dialog-head">
+    <h2 id="help-title">How to fold</h2>
+    <button class="button" id="help-close">Close</button>
+  </div>
+  <div class="dialog-body">
+    <h3>Geometry</h3>
+    <p>Creases are made on the flat sheet, then opened again. Drag a corner onto another corner, or a line onto another line. Or tap two to four points and lines, and choose from the folds the axioms allow.</p>
+    <p>You are not limited to the paper. Place points anywhere, beside it or far away, mark where creases would meet beyond its edge, and fold a point onto one: the folded part hangs over the edge. Anything outside the paper is drawn in yellow and cream.</p>
+    <h3>Paper</h3>
+    <p>The unit square is the default. The Paper tab on Geometry, and Paper shape on Fold, offer rectangles, triangles and regular polygons, or you can type the corners of any convex shape with up to eight. Changing the paper starts a blank sheet; your earlier work can be brought back.</p>
+    <h3>Fold</h3>
+    <p>Drag any part of the paper to where you want it, even beyond its own edge or off to the side. The crease falls halfway between. Valley folds come towards you; mountain folds go behind. “One flap” moves only the layer under your finger, plus whatever is attached to it.</p>
+    <h3>Keys on the geometry sheet</h3>
+    <dl>
+      <dt>Arrows</dt><dd>Move the cursor one grid square. Add Shift for fine steps.</dd>
+      <dt>[ and ]</dt><dd>Jump from point to point and line to line</dd>
+      <dt>Space</dt><dd>Select what is under the cursor, or place a point</dd>
+      <dt>1 to 9</dt><dd>Highlight one of the offered folds</dd>
+      <dt>Enter</dt><dd>Make the highlighted fold</dd>
+      <dt>Escape</dt><dd>Clear the selection</dd>
+    </dl>
+    <h3>Keys on the folding table</h3>
+    <dl>
+      <dt>Arrows</dt><dd>Move the cursor. Add Shift for fine steps.</dd>
+      <dt>[ and ]</dt><dd>Jump between corners and edge midpoints</dd>
+      <dt>Space or Enter</dt><dd>Pick up the paper, then drop it to fold</dd>
+      <dt>Escape</dt><dd>Put it back</dd>
+      <dt>V, M, L</dt><dd>Valley, mountain, switch layers</dd>
+      <dt>T, R, U</dt><dd>Turn over, rotate, unfold</dd>
+    </dl>
+    <h3>Everywhere</h3>
+    <dl>
+      <dt>Ctrl or ⌘ + Z</dt><dd>Undo. Add Shift to redo.</dd>
+      <dt>+ and −</dt><dd>Zoom. 0 fits the paper to the screen.</dd>
+      <dt>?</dt><dd>Open this help</dd>
+    </dl>
+  </div>
+</dialog>
+
+<div class="toast" id="toast" role="status" hidden></div>
+<div class="visually-hidden" id="announce" aria-live="polite"></div>
+<noscript><p style="padding:20px">Fold It needs JavaScript.</p></noscript>
+
+<script src="geometry.js"></script>
+<script src="sheet.js"></script>
+<script src="axioms.js"></script>
+<script src="construction.js"></script>
+<script src="paper.js"></script>
+<script src="library.js"></script>
+<script src="ui.js"></script>
+<script src="sheet-picker.js"></script>
+<script src="view-construct.js"></script>
+<script src="view-fold.js"></script>
+<script src="view-solid.js"></script>
+<script src="view-axioms.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
+              

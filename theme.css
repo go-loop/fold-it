@@ -1,0 +1,102 @@
+/* theme.css: colour tokens.
+
+   The look is "washi on a lagoon". Warm cream paper lies on a deep teal bench, framed by
+   darker teal. Persimmon marks the folds you are making, marigold marks the thing to press,
+   and cobalt draws the valley folds. The paper stays cream (and its drawn lines stay dark)
+   in both themes, so the drawing on it never loses contrast. The dark theme is the same
+   garden at night: blacker teal, the same persimmon and marigold.
+
+   tests.js checks the contrast of these pairs, so edit values here and run: node tests.js */
+
+:root {
+  /* the frame: header and tab bar */
+  --chrome: #08353b;
+  --chrome-ink: #fff6e5;
+  --chrome-soft: #b7e0da;
+  --chrome-hot: #ffc24b;
+  --ui: var(--chrome);
+
+  /* the control panel */
+  --panel: #fff7e8;
+  --ink: #14313a;
+  --ink-soft: #496269;
+  --line: #6d8b8e;
+  --rule: #ecdcb8;
+  --wash: #fbe9c6;
+  --accent: #bd3a12;
+  --on-accent: #ffffff;
+  --cta: #ffc24b;
+  --on-cta: #14313a;
+  --strong: #0f4c52;
+  --on-strong: #fff7e8;
+  --focus: #0f6d78;
+
+  /* the bench the paper lies on */
+  --bench: #0f5058;
+  --bench-ink: #fff6e5;
+  --bench-soft: #d9f2ee;
+  --bench-chip: #0a3d44;
+
+  /* the paper and what is drawn on it */
+  --paper: #fffaf0;
+  --paper-ink: #14313a;
+  --paper-soft: #516b70;
+  --crease: #2b5fb4;
+  --fold: #bd3a12;
+  --mountain: #bd3a12;
+  --valley: #2b5fb4;
+
+  /* the coloured side of the paper (ids kept so saved sheets still load) */
+  --kami-shu: #ff6a3d;
+  --kami-yamabuki: #ffc24b;
+  --kami-matcha: #3fd49a;
+  --kami-sakura: #ff8fab;
+  --kami-sora: #5cc3f0;
+  --kami: var(--kami-sakura);
+
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --chrome: #06191d;
+    --chrome-ink: #fff1d6;
+    --chrome-soft: #9fd0ca;
+    --panel: #0b262c;
+    --ink: #fff1d6;
+    --ink-soft: #a9cdc9;
+    --line: #5f9a9c;
+    --rule: #1c424a;
+    --wash: #123740;
+    --accent: #ff9468;
+    --on-accent: #14313a;
+    --strong: #ffc24b;
+    --on-strong: #14313a;
+    --focus: #ffc24b;
+    --bench: #0e3f47;
+    --bench-chip: #082c33;
+    --paper: #f6efdc;
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] {
+  --chrome: #06191d;
+  --chrome-ink: #fff1d6;
+  --chrome-soft: #9fd0ca;
+  --panel: #0b262c;
+  --ink: #fff1d6;
+  --ink-soft: #a9cdc9;
+  --line: #5f9a9c;
+  --rule: #1c424a;
+  --wash: #123740;
+  --accent: #ff9468;
+  --on-accent: #14313a;
+  --strong: #ffc24b;
+  --on-strong: #14313a;
+  --focus: #ffc24b;
+  --bench: #0e3f47;
+  --bench-chip: #082c33;
+  --paper: #f6efdc;
+  color-scheme: dark;
+}
